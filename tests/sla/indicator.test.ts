@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { getTicketSLAIndicator } from "#sla/indicator";
+import { formatSLADueTooltip, getTicketSLAIndicator } from "#sla/indicator";
 import { parseSLAPolicy, SLA_TARGET_FIELDS } from "#sla/policy";
 import type { OrganizationSLAPolicy } from "#types/database";
 
@@ -84,5 +84,27 @@ describe("SLA indicators and policy validation", () => {
     const data = form();
     data.delete("business_days");
     assert.throws(() => parseSLAPolicy(data));
+  });
+  it("formats the due time in the policy timezone, not the viewer's", () => {
+    const viewerTimezone = process.env.TZ;
+    process.env.TZ = "America/Los_Angeles";
+    try {
+      const tooltip = formatSLADueTooltip(
+        "2026-11-09T10:00:00Z",
+        "Asia/Karachi",
+      );
+      assert.match(tooltip, /(\b3:00:00\sPM|15:00:00)/);
+      assert.match(tooltip, /\(Asia\/Karachi business hours\)$/);
+    } finally {
+      if (viewerTimezone === undefined) delete process.env.TZ;
+      else process.env.TZ = viewerTimezone;
+    }
+  });
+  it("still renders a due time when the policy timezone is invalid", () => {
+    for (const timezone of ["Not/AZone", ""]) {
+      const tooltip = formatSLADueTooltip("2026-11-09T10:00:00Z", timezone);
+      assert.match(tooltip, /^Due /);
+      assert.doesNotMatch(tooltip, /business hours/);
+    }
   });
 });
