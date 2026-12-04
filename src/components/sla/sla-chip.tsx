@@ -1,6 +1,10 @@
 "use client";
 
-import { getTicketSLAIndicator, type SLATicket } from "@/lib/sla/indicator";
+import {
+  formatSLADueTooltip,
+  getTicketSLAIndicator,
+  type SLATicket,
+} from "@/lib/sla/indicator";
 import { useSLAClock } from "./sla-provider";
 
 const colors = {
@@ -31,7 +35,7 @@ export function SLAChip({
   if (!indicator) return null;
   return (
     <span
-      title={`Due ${new Date(indicator.due).toLocaleString()} (${policy.timezone} business hours)`}
+      title={formatSLADueTooltip(indicator.due, policy.timezone)}
       className={`inline-block rounded px-2 py-1 text-[10px] font-medium ${colors[indicator.status]}`}
     >
       {indicator.text}

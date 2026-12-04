@@ -70,3 +70,14 @@ export function getTicketSLAIndicator(
         : `${label} ${time}${status === "paused" ? " · paused" : status === "at_risk" ? " · at risk" : ""}`;
   return { status, text, due };
 }
+
+export function formatSLADueTooltip(due: string, timezone: string) {
+  const date = new Date(due);
+  if (!timezone) return `Due ${date.toLocaleString()}`;
+  try {
+    return `Due ${date.toLocaleString(undefined, { timeZone: timezone })} (${timezone} business hours)`;
+  } catch {
+    // Unknown IANA zone: show local time rather than claim the policy zone.
+    return `Due ${date.toLocaleString()}`;
+  }
+}
