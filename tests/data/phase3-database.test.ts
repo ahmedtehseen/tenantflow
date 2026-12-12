@@ -33,7 +33,7 @@ describe("Phase 3 transactional database behavior", () => {
     db = new PGlite();
     await db.exec(`create role anon; create role authenticated; create role service_role bypassrls;
       create schema auth; grant usage on schema auth to authenticated;
-      create table auth.users(id uuid primary key, email text, raw_user_meta_data jsonb default '{}');
+      create table auth.users(id uuid primary key, email text, email_confirmed_at timestamptz, raw_user_meta_data jsonb default '{}');
       create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid$$;
       create function auth.jwt() returns jsonb language sql stable as $$select '{}'::jsonb$$;
       alter default privileges in schema public grant all on tables to authenticated, service_role;
@@ -277,7 +277,7 @@ describe("Phase 3 transactional database behavior", () => {
   });
   it("freezes breach sweeps outside business hours and emits each breach once", async () => {
     await db.exec(
-      `update public.tickets set first_response_due_at='2026-11-06T17:00:00Z',resolution_due_at=null where id='${ticket}';`,
+      `update public.tickets set first_responded_at=null,first_response_due_at='2026-11-06T17:00:00Z',resolution_due_at=null where id='${ticket}';`,
     );
     await db.query(
       `select public.process_sla_breaches('2026-11-07T12:00:00Z');`,

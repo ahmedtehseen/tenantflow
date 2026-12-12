@@ -9,6 +9,7 @@ import {
   getInvitationStatus,
   getAppBaseUrl,
   getInvitationUrl,
+  isLocalDevelopmentHost,
 } from "#invitations/utils";
 import { assertTenantScoping, TenantScopingError } from "#data/scoping";
 
@@ -258,6 +259,16 @@ describe("Token-Based Invitation Engine (ADR 0002 & ADR 0003)", () => {
       );
 
       process.env.NEXT_PUBLIC_APP_URL = prevEnv;
+    });
+
+    it("only treats exact local hostnames as local development (security review L10)", () => {
+      assert.equal(isLocalDevelopmentHost("localhost"), true);
+      assert.equal(isLocalDevelopmentHost("localhost:3000"), true);
+      assert.equal(isLocalDevelopmentHost("127.0.0.1:4000"), true);
+      assert.equal(isLocalDevelopmentHost("[::1]:3000"), true);
+      assert.equal(isLocalDevelopmentHost("localhost.evil.example"), false);
+      assert.equal(isLocalDevelopmentHost("127.0.0.1.evil.example"), false);
+      assert.equal(isLocalDevelopmentHost("localhost:3000@evil.example"), false);
     });
 
     it("preserves localhost base URL when request headers indicate local development", () => {
