@@ -326,8 +326,8 @@ begin
       raise exception 'SLA deadlines can only change with the ticket priority' using errcode = '42501';
     end if;
     if v_has_policy
-       and (old.first_response_due_at is not null or old.resolution_due_at is not null)
-       and (new.first_response_due_at is null or new.resolution_due_at is null) then
+       and ((old.first_response_due_at is not null and new.first_response_due_at is null)
+            or (old.resolution_due_at is not null and new.resolution_due_at is null)) then
       raise exception 'SLA deadlines cannot be removed' using errcode = '42501';
     end if;
 

@@ -369,6 +369,24 @@ describe("Security review fixes (database)", () => {
       );
     });
 
+    it("still allows edits to a ticket that has only one SLA deadline", async () => {
+      await db.exec(
+        `update public.tickets set first_response_due_at=now() + interval '1 hour', resolution_due_at=null where id='${ticket}';`,
+      );
+      await asUser(owner, `update public.tickets set title='Partial SLA ticket' where id='${ticket}';`);
+      assert.equal(
+        await scalar(`select count(*) from public.tickets where id='${ticket}' and title='Partial SLA ticket'`),
+        1,
+      );
+      await assert.rejects(
+        asUser(
+          owner,
+          `update public.tickets set priority='low', first_response_due_at=null where id='${ticket}';`,
+        ),
+        /cannot be removed/,
+      );
+    });
+
     it("bounds ticket descriptions", async () => {
       await assert.rejects(
         asUser(
