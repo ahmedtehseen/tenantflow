@@ -486,6 +486,31 @@ describe("Security review fixes (database)", () => {
       await assert.rejects(asUser(assignee, oneMore), /Too many requests/);
     });
 
+    it("does not give comment quota back when the ticket is deleted", async () => {
+      const own = "dddddddd-0000-0000-0000-000000000001";
+      await asUser(
+        invitee,
+        `insert into public.tickets(id,organization_id,title,created_by) values ('${own}','${org}','Throwaway','${invitee}');`,
+      );
+      const values = Array.from(
+        { length: 30 },
+        (_, i) => `('${own}','${org}','${invitee}','Comment ${i}')`,
+      ).join(",");
+      await asUser(
+        invitee,
+        `insert into public.ticket_comments(ticket_id,organization_id,author_id,content) values ${values};`,
+      );
+      await db.exec(`delete from public.tickets where id='${own}';`);
+      assert.equal(await scalar(`select count(*) from public.ticket_comments where author_id='${invitee}'`), 0);
+      await assert.rejects(
+        asUser(
+          invitee,
+          `insert into public.ticket_comments(ticket_id,organization_id,author_id,content) values ('${ticket}','${org}','${invitee}','Still capped');`,
+        ),
+        /Too many requests/,
+      );
+    });
+
     it("lets an organization with assigned tickets be deleted", async () => {
       const gamma = "ffffffff-ffff-ffff-ffff-ffffffffffff";
       await db.exec(

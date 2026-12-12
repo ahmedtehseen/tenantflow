@@ -539,12 +539,15 @@ revoke insert, delete on public.organization_sla_policies from authenticated;
 create index if not exists idx_ticket_comments_author_created
   on public.ticket_comments (author_id, created_at desc);
 
--- Deleted comments still count (their deletion is logged), so deleting
--- recent comments does not buy back quota for the notifications and webhooks
--- they already produced.
-create index if not exists idx_ticket_activities_comment_deleted_author
-  on public.ticket_activities ((metadata ->> 'author_id'), created_at desc)
-  where activity_type = 'comment_deleted';
+-- A private record of recent client comment submissions. It is not tied to
+-- any comment or ticket, so deleting either does not give quota back.
+create table if not exists private.comment_submissions (
+  author_id uuid not null,
+  submitted_at timestamptz not null default now()
+);
+create index if not exists idx_comment_submissions_author_time
+  on private.comment_submissions (author_id, submitted_at desc);
+revoke all on private.comment_submissions from public, anon, authenticated;
 
 create or replace function private.enforce_comment_rate()
 returns trigger
@@ -559,27 +562,24 @@ begin
     return new;
   end if;
 
-  -- The caller cannot backdate a comment out of the window.
+  -- The caller cannot backdate a comment.
   new.created_at := now();
 
   -- One check at a time per author, so overlapping inserts can't each see
   -- only their own rows. Each query below takes a fresh snapshot, so it sees
-  -- comments committed by the transaction that held the lock before.
+  -- submissions committed by the transaction that held the lock before.
   perform pg_advisory_xact_lock(hashtextextended('comment-rate:' || new.author_id::text, 0));
 
-  -- Count every comment the author made in the last minute, in any
-  -- organization, including ones since deleted (their deletion is logged).
-  if (select count(*)
-        from public.ticket_comments c
-       where c.author_id = new.author_id
-         and c.created_at > now() - interval '1 minute')
-     + (select count(*)
-          from public.ticket_activities a
-         where a.activity_type = 'comment_deleted'
-           and a.metadata ->> 'author_id' = new.author_id::text
-           and a.created_at > now() - interval '1 minute') >= 30 then
+  delete from private.comment_submissions
+   where author_id = new.author_id
+     and submitted_at < now() - interval '1 minute';
+
+  if (select count(*) from private.comment_submissions
+       where author_id = new.author_id) >= 30 then
     raise exception 'Too many requests. Please wait a few minutes and try again.' using errcode = '54000';
   end if;
+
+  insert into private.comment_submissions (author_id) values (new.author_id);
   return new;
 end;
 $$;
