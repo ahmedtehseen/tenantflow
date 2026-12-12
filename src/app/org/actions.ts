@@ -3,7 +3,6 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { createAdminClient } from "@/lib/supabase/admin";
 import { getTenantContext, assertTenantScoping, type TenantContext } from "@/lib/data/tenant";
 import {
   normalizeEmail,
@@ -12,6 +11,9 @@ import {
   generateInvitationToken,
 } from "@/lib/invitations/invitation-utils";
 import type { OrgRole, InvitationRole } from "@/types/database";
+import { userFacingError } from "@/lib/security/errors";
+import { enforceRateLimit } from "@/lib/security/rate-limit-server";
+import { RATE_LIMITS } from "@/lib/security/rate-limit";
 
 export interface ActionState {
   error?: string | null;
@@ -20,6 +22,11 @@ export interface ActionState {
 }
 
 const SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const ORG_ROLES: readonly OrgRole[] = ["owner", "admin", "member"];
+
+function isOrgRole(value: unknown): value is OrgRole {
+  return typeof value === "string" && (ORG_ROLES as readonly string[]).includes(value);
+}
 
 /**
  * Creates a new organization with the caller as creator.
@@ -34,6 +41,11 @@ export async function createOrganizationAction(
 
   if (!user) {
     return { error: "You must be signed in to create an organization." };
+  }
+
+  const limited = await enforceRateLimit(RATE_LIMITS.createOrganization, user.id);
+  if (limited) {
+    return { error: limited };
   }
 
   const name = formData.get("name")?.toString().trim() ?? "";
@@ -68,7 +80,9 @@ export async function createOrganizationAction(
         error: `The slug "${slug}" is already taken. Please choose a different slug.`,
       };
     }
-    return { error: error.message || "Failed to create organization." };
+    return {
+      error: userFacingError(error, "Failed to create organization.", "org.create"),
+    };
   }
 
   revalidatePath("/", "layout");
@@ -146,7 +160,9 @@ export async function deleteOrganizationAction(
     .eq("id", orgId);
 
   if (error) {
-    return { error: error.message || "Failed to delete organization." };
+    return {
+      error: userFacingError(error, "Failed to delete organization.", "org.delete"),
+    };
   }
 
   revalidatePath("/", "layout");
@@ -183,6 +199,13 @@ export async function createInvitationAction(
     return { error: "Invalid role selected. Invitations can only be sent for admin or member roles." };
   }
   const role: InvitationRole = rawRole;
+
+  const limited =
+    (await enforceRateLimit(RATE_LIMITS.createInvitationPerUser, context.user.id)) ??
+    (await enforceRateLimit(RATE_LIMITS.createInvitationPerOrg, orgId));
+  if (limited) {
+    return { error: limited };
+  }
 
   const supabase = await createClient();
 
@@ -233,7 +256,9 @@ export async function createInvitationAction(
     if (insertError.code === "23505") {
       return { error: "An active invitation already exists for this email." };
     }
-    return { error: insertError.message || "Failed to create invitation." };
+    return {
+      error: userFacingError(insertError, "Failed to create invitation.", "invitations.create"),
+    };
   }
 
   revalidatePath(`/org/${orgSlug}/members`, "page");
@@ -267,17 +292,34 @@ export async function revokeInvitationAction(
     .eq("organization_id", orgId);
 
   if (revokeError) {
-    return { error: revokeError.message || "Failed to revoke invitation." };
+    return {
+      error: userFacingError(revokeError, "Failed to revoke invitation.", "invitations.revoke"),
+    };
   }
 
   revalidatePath(`/org/${orgSlug}/members`, "page");
   return { success: "Invitation revoked successfully." };
 }
 
+const INVITATION_UNAVAILABLE = "Invalid, expired, or revoked invitation.";
+
+const ACCEPT_INVITATION_ERRORS: Record<string, string> = {
+  invitation_requires_sign_in: "You must be signed in to accept an invitation.",
+  invitation_unavailable: INVITATION_UNAVAILABLE,
+  invitation_email_mismatch:
+    "This invitation was sent to a different email address. Sign in with the invited email to accept it.",
+  invitation_email_unconfirmed:
+    "Confirm your email address before accepting this invitation.",
+};
+
 /**
  * Accepts a pending invitation using its unique token (ADR 0002).
- * Caller must be authenticated.
- * Uses admin client to finalize membership and acceptance status.
+ *
+ * Runs as the signed-in user through public.accept_organization_invitation,
+ * which locks the invitation row, checks that it is still active, checks that
+ * the caller's confirmed email matches the invited address, and then adds the
+ * membership and marks the invitation accepted in one transaction (security
+ * review H2). No service-role client is involved.
  */
 export async function acceptInvitationAction(
   token: string,
@@ -286,90 +328,34 @@ export async function acceptInvitationAction(
   const { data: { user } } = await supabase.auth.getUser();
 
   if (!user) {
-    return { error: "You must be signed in to accept an invitation." };
+    return { error: ACCEPT_INVITATION_ERRORS.invitation_requires_sign_in };
   }
 
   if (!token || typeof token !== "string" || !token.trim()) {
-    return { error: "Invalid, expired, or revoked invitation." };
+    return { error: INVITATION_UNAVAILABLE };
   }
 
-  const adminClient = createAdminClient();
-  const { data: invitation, error: inviteError } = await adminClient
-    .from("organization_invitations")
-    .select(`
-      id,
-      organization_id,
-      email,
-      role,
-      token,
-      expires_at,
-      accepted_at,
-      revoked_at,
-      organizations (
-        id,
-        slug,
-        name
-      )
-    `)
-    .eq("token", token.trim())
-    .maybeSingle();
+  const { data: orgSlug, error } = await supabase.rpc(
+    "accept_organization_invitation",
+    { p_token: token.trim() },
+  );
 
-  if (
-    inviteError ||
-    !invitation ||
-    invitation.accepted_at !== null ||
-    invitation.revoked_at !== null ||
-    new Date(invitation.expires_at).getTime() <= Date.now()
-  ) {
-    return { error: "Invalid, expired, or revoked invitation." };
-  }
-
-  const org = Array.isArray(invitation.organizations)
-    ? invitation.organizations[0]
-    : invitation.organizations;
-
-  if (!org || !org.slug) {
-    return { error: "Organization not found." };
-  }
-
-  // Check if caller is already a member. If not, insert membership.
-  const { data: existingMember } = await adminClient
-    .from("organization_members")
-    .select("role")
-    .eq("organization_id", invitation.organization_id)
-    .eq("user_id", user.id)
-    .maybeSingle();
-
-  if (!existingMember) {
-    const { error: insertError } = await adminClient
-      .from("organization_members")
-      .insert({
-        organization_id: invitation.organization_id,
-        user_id: user.id,
-        role: invitation.role as OrgRole,
-      });
-
-    if (insertError) {
-      return { error: insertError.message || "Failed to join organization." };
+  if (error || typeof orgSlug !== "string" || !orgSlug) {
+    const known = error?.message ? ACCEPT_INVITATION_ERRORS[error.message] : undefined;
+    if (known) {
+      return { error: known };
     }
-  }
-
-  // Mark invitation accepted
-  const { error: updateError } = await adminClient
-    .from("organization_invitations")
-    .update({ accepted_at: new Date().toISOString() })
-    .eq("id", invitation.id);
-
-  if (updateError) {
-    return { error: updateError.message || "Failed to finalize invitation acceptance." };
+    return {
+      error: userFacingError(error, INVITATION_UNAVAILABLE, "invitations.accept"),
+    };
   }
 
   revalidatePath("/", "layout");
-  revalidatePath(`/org/${org.slug}`, "layout");
+  revalidatePath(`/org/${orgSlug}`, "layout");
 
   return {
     success: "Joined organization successfully.",
-    orgSlug: org.slug,
+    orgSlug,
   };
 }
 
@@ -404,6 +390,12 @@ export async function updateMemberRoleAction(
     return { error: "You must be an owner or admin to update member roles." };
   }
 
+  // Server actions can be called with any payload, so check the role at
+  // runtime rather than trusting the TypeScript type (security review L2).
+  if (!isOrgRole(newRole)) {
+    return { error: "Invalid role selected." };
+  }
+
   if (newRole === "owner" && context.currentRole !== "owner") {
     return { error: "Only owners can assign the owner role." };
   }
@@ -431,7 +423,9 @@ export async function updateMemberRoleAction(
     .eq("user_id", targetUserId);
 
   if (error) {
-    return { error: error.message || "Failed to update member role." };
+    return {
+      error: userFacingError(error, "Failed to update member role.", "members.updateRole"),
+    };
   }
 
   revalidatePath(`/org/${orgSlug}/members`, "page");
@@ -477,7 +471,9 @@ export async function removeMemberAction(
     .eq("user_id", targetUserId);
 
   if (error) {
-    return { error: error.message || "Failed to remove member." };
+    return {
+      error: userFacingError(error, "Failed to remove member.", "members.remove"),
+    };
   }
 
   revalidatePath(`/org/${orgSlug}/members`, "page");
@@ -504,7 +500,9 @@ export async function leaveOrganizationAction(
     .eq("user_id", user.id);
 
   if (error) {
-    return { error: error.message || "Failed to leave organization." };
+    return {
+      error: userFacingError(error, "Failed to leave organization.", "members.leave"),
+    };
   }
 
   revalidatePath("/", "layout");

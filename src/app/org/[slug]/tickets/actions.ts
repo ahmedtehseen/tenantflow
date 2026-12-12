@@ -9,9 +9,6 @@ import {
   canTransitionTicket,
   canEditTicket,
   canReassignTicket,
-  buildTicketDiffActivities,
-  buildTicketCreatedActivity,
-  buildTicketStatusChangedActivity,
 } from "@/lib/tickets/lifecycle";
 import {
   computeTicketSLADeadlines,
@@ -40,6 +37,7 @@ const VALID_STATUSES: TicketStatus[] = [
   "closed",
 ];
 const VALID_PRIORITIES: TicketPriority[] = ["low", "medium", "high", "urgent"];
+const MAX_DESCRIPTION_LENGTH = 10000;
 
 /**
  * Creates a ticket within an organization.
@@ -69,6 +67,12 @@ async function validateTicketInput(
 
   if (!title || title.length < 1 || title.length > 200) {
     return { error: "Ticket title must be between 1 and 200 characters." };
+  }
+
+  if (description.length > MAX_DESCRIPTION_LENGTH) {
+    return {
+      error: `Ticket description must be ${MAX_DESCRIPTION_LENGTH.toLocaleString("en-US")} characters or fewer.`,
+    };
   }
 
   if (!VALID_STATUSES.includes(status)) {
@@ -164,19 +168,11 @@ export async function createTicketAction(
     .single();
 
   if (error) {
-    return { error: error.message || "Failed to create ticket." };
+    console.error("[tickets] create failed:", error.message);
+    return { error: "Failed to create ticket." };
   }
 
-  await supabase.from("ticket_activities").insert(
-    buildTicketCreatedActivity({
-      organizationId: orgId,
-      ticketId: newTicket.id,
-      actorId: user.id,
-      status: validation.data.status,
-      priority: validation.data.priority,
-      assigned_to: validation.data.assigned_to,
-    }),
-  );
+  // The "created" audit entry is written by a database trigger (security review M2).
 
   scheduleWebhookDispatch(orgId);
   revalidatePath(`/org/${orgSlug}/tickets`);
@@ -318,24 +314,16 @@ export async function updateTicketAction(
     .maybeSingle();
 
   if (error) {
-    return { error: error.message };
+    console.error("[tickets] update failed:", error.message);
+    return { error: "Failed to update ticket." };
   }
   if (!savedTicket) {
     // Another write landed between our read and this update.
     return { error: TICKET_VERSION_CONFLICT_MESSAGE, conflict: true };
   }
 
-  const activitiesToInsert = buildTicketDiffActivities({
-    organizationId: orgId,
-    ticketId,
-    actorId: user.id,
-    current: ticket,
-    updated: validation.data,
-  });
-
-  if (activitiesToInsert.length > 0) {
-    await supabase.from("ticket_activities").insert(activitiesToInsert);
-  }
+  // Audit entries for the changed fields are written by a database trigger
+  // (security review M2).
 
   scheduleWebhookDispatch(orgId);
   revalidatePath(`/org/${orgSlug}/tickets/${ticketId}`);
@@ -407,21 +395,13 @@ export async function updateTicketStatusAction(
     .select("id")
     .maybeSingle();
 
-  if (error || !savedTicket) {
-    return {
-      error: error?.message || "Ticket changed. Refresh and try again.",
-    };
+  if (error) {
+    console.error("[tickets] status update failed:", error.message);
+    return { error: "Failed to change the ticket status." };
   }
-
-  await supabase.from("ticket_activities").insert(
-    buildTicketStatusChangedActivity({
-      organizationId: orgId,
-      ticketId,
-      actorId: user.id,
-      oldStatus: ticket.status,
-      newStatus,
-    }),
-  );
+  if (!savedTicket) {
+    return { error: "Ticket changed. Refresh and try again." };
+  }
 
   scheduleWebhookDispatch(orgId);
   revalidatePath(`/org/${orgSlug}/tickets/${ticketId}`);
@@ -456,7 +436,8 @@ export async function deleteTicketAction(
     .eq("organization_id", orgId);
 
   if (error) {
-    return { error: error.message || "Failed to delete ticket." };
+    console.error("[tickets] delete failed:", error.message);
+    return { error: "Failed to delete ticket." };
   }
 
   revalidatePath(`/org/${orgSlug}/tickets`);
