@@ -7,6 +7,8 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { validateWebhookUrl } from "#webhooks/url";
 import { scheduleWebhookDispatch } from "@/lib/webhooks/schedule";
+import { enforceRateLimit } from "@/lib/security/rate-limit-server";
+import { RATE_LIMITS } from "@/lib/security/rate-limit";
 
 export async function saveWebhookAction(
   slug: string,
@@ -97,6 +99,8 @@ export async function retryWebhookDeliveryAction(
   assertTenantScoping(context, orgId);
   if (!["owner", "admin"].includes(context.currentRole))
     return { error: "Administrator access is required." };
+  const limited = await enforceRateLimit(RATE_LIMITS.retryWebhookDelivery, orgId);
+  if (limited) return { error: limited };
   const client = createAdminClient();
   const { data, error } = await client
     .from("webhook_deliveries")
