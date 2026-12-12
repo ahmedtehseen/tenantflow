@@ -471,6 +471,21 @@ describe("Security review fixes (database)", () => {
       );
     });
 
+    it("counts backdated and deleted comments toward the cap", async () => {
+      const values = Array.from(
+        { length: 30 },
+        (_, i) => `('${ticket}','${org}','${assignee}','Old comment ${i}', now() - interval '1 hour')`,
+      ).join(",");
+      await asUser(
+        assignee,
+        `insert into public.ticket_comments(ticket_id,organization_id,author_id,content,created_at) values ${values};`,
+      );
+      const oneMore = `insert into public.ticket_comments(ticket_id,organization_id,author_id,content) values ('${ticket}','${org}','${assignee}','One too many');`;
+      await assert.rejects(asUser(assignee, oneMore), /Too many requests/);
+      await asUser(assignee, `delete from public.ticket_comments where author_id='${assignee}';`);
+      await assert.rejects(asUser(assignee, oneMore), /Too many requests/);
+    });
+
     it("lets an organization with assigned tickets be deleted", async () => {
       const gamma = "ffffffff-ffff-ffff-ffff-ffffffffffff";
       await db.exec(
@@ -502,7 +517,7 @@ describe("Security review fixes (database)", () => {
       );
       await asUser(owner, `delete from public.ticket_comments where id='eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee';`);
       const rows = await db.query<{ metadata: Record<string, unknown> }>(
-        `select metadata from public.ticket_activities where activity_type='comment_deleted'`,
+        `select metadata from public.ticket_activities where activity_type='comment_deleted' and metadata->>'comment_id'='eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee'`,
       );
       assert.equal(rows.rows.length, 1);
       assert.equal(JSON.stringify(rows.rows[0].metadata).includes("Secret comment text"), false);

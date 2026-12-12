@@ -539,19 +539,45 @@ revoke insert, delete on public.organization_sla_policies from authenticated;
 create index if not exists idx_ticket_comments_author_created
   on public.ticket_comments (author_id, created_at desc);
 
+-- Deleted comments still count (their deletion is logged), so deleting
+-- recent comments does not buy back quota for the notifications and webhooks
+-- they already produced.
+create index if not exists idx_ticket_activities_comment_deleted_author
+  on public.ticket_activities ((metadata ->> 'author_id'), created_at desc)
+  where activity_type = 'comment_deleted';
+
 create or replace function private.enforce_comment_rate()
 returns trigger
 language plpgsql
+security definer
 set search_path = ''
 as $$
 begin
-  if current_user <> 'authenticated' then
+  -- Security definer changes current_user, so check the role the request
+  -- runs as (PostgREST sets it with SET ROLE). Only client writes are capped.
+  if current_setting('role', true) is distinct from 'authenticated' then
     return new;
   end if;
+
+  -- The caller cannot backdate a comment out of the window.
+  new.created_at := now();
+
+  -- One check at a time per author, so overlapping inserts can't each see
+  -- only their own rows. Each query below takes a fresh snapshot, so it sees
+  -- comments committed by the transaction that held the lock before.
+  perform pg_advisory_xact_lock(hashtextextended('comment-rate:' || new.author_id::text, 0));
+
+  -- Count every comment the author made in the last minute, in any
+  -- organization, including ones since deleted (their deletion is logged).
   if (select count(*)
         from public.ticket_comments c
        where c.author_id = new.author_id
-         and c.created_at > now() - interval '1 minute') >= 30 then
+         and c.created_at > now() - interval '1 minute')
+     + (select count(*)
+          from public.ticket_activities a
+         where a.activity_type = 'comment_deleted'
+           and a.metadata ->> 'author_id' = new.author_id::text
+           and a.created_at > now() - interval '1 minute') >= 30 then
     raise exception 'Too many requests. Please wait a few minutes and try again.' using errcode = '54000';
   end if;
   return new;
