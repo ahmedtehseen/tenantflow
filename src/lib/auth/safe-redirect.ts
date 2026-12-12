@@ -10,7 +10,6 @@
 const PLACEHOLDER_ORIGIN = "https://tenantflow.invalid";
 
 // C0 controls, DEL and C1 controls.
-// eslint-disable-next-line no-control-regex
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/;
 
 /**

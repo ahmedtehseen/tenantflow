@@ -254,7 +254,8 @@ begin
 
     -- canTransitionTicket (ADR 0004)
     if new.status is distinct from old.status then
-      if not case
+      -- Parenthesized: PL/pgSQL ends an IF condition at the first THEN.
+      if not (case
         when old.status = 'open' and new.status = 'in_progress' then
           old.assigned_to is null or v_is_assignee or v_is_admin
         when old.status = 'in_progress' and new.status in ('resolved', 'open') then
@@ -266,7 +267,7 @@ begin
         when old.status = 'closed' and new.status = 'open' then
           v_is_admin
         else false
-      end then
+      end) then
         raise exception 'This ticket status change is not allowed.' using errcode = '42501';
       end if;
     end if;
@@ -299,19 +300,19 @@ begin
 
     -- A breach flag may only change to a value its deadline supports.
     if new.first_response_breached is distinct from old.first_response_breached
-       and not case
+       and not (case
          when new.first_response_breached then
            new.first_response_due_at is not null
            and coalesce(new.first_responded_at, now() + v_skew) > new.first_response_due_at
          else
            new.first_response_due_at is null
            or coalesce(new.first_responded_at, now() - v_skew) <= new.first_response_due_at
-       end then
+       end) then
       raise exception 'Invalid first response breach flag' using errcode = '42501';
     end if;
 
     if new.resolution_breached is distinct from old.resolution_breached
-       and not case
+       and not (case
          when new.resolution_breached then
            new.resolution_due_at is not null
            and coalesce(new.resolved_at, now() + v_skew) > new.resolution_due_at
@@ -319,7 +320,7 @@ begin
            v_reopening
            or new.resolution_due_at is null
            or coalesce(new.resolved_at, now() - v_skew) <= new.resolution_due_at
-       end then
+       end) then
       raise exception 'Invalid resolution breach flag' using errcode = '42501';
     end if;
   end if;
