@@ -322,6 +322,53 @@ describe("Security review fixes (database)", () => {
       );
     });
 
+    it("keeps milestones in step with status changes made without them", async () => {
+      await asUser(assignee, `update public.tickets set status='resolved' where id='${ticket}';`);
+      assert.equal(
+        await scalar(`select count(*) from public.tickets where id='${ticket}' and resolved_at is not null`),
+        1,
+      );
+      await asUser(assignee, `update public.tickets set status='in_progress' where id='${ticket}';`);
+      assert.equal(
+        await scalar(
+          `select count(*) from public.tickets where id='${ticket}' and resolved_at is null and not resolution_breached`,
+        ),
+        1,
+      );
+    });
+
+    it("does not let SLA results be toggled to replay breach events", async () => {
+      // Give the ticket deadlines that have already passed, as the sweep would see them.
+      await db.exec(
+        `update public.tickets set first_response_due_at=now() - interval '1 hour', resolution_due_at=now() - interval '1 hour' where id='${ticket}';`,
+      );
+      await assert.rejects(
+        asUser(bystander, `update public.tickets set resolution_breached=true where id='${ticket}';`),
+        /permission to change SLA results/,
+      );
+      await asUser(owner, `update public.tickets set resolution_breached=true where id='${ticket}';`);
+      await assert.rejects(
+        asUser(owner, `update public.tickets set resolution_breached=false where id='${ticket}';`),
+        /breach flag/,
+      );
+      assert.equal(
+        await scalar(
+          `select count(*) from public.ticket_activities where ticket_id='${ticket}' and activity_type='sla_breached'`,
+        ),
+        1,
+      );
+    });
+
+    it("does not let a priority change remove the SLA deadlines", async () => {
+      await assert.rejects(
+        asUser(
+          owner,
+          `update public.tickets set priority='low', first_response_due_at=null, resolution_due_at=null where id='${ticket}';`,
+        ),
+        /cannot be removed/,
+      );
+    });
+
     it("bounds ticket descriptions", async () => {
       await assert.rejects(
         asUser(
@@ -365,6 +412,56 @@ describe("Security review fixes (database)", () => {
           `insert into public.ticket_activities(organization_id,ticket_id,activity_type) values ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb','${ticket}','created');`,
         ),
       );
+    });
+  });
+
+  describe("Resilience of the new rules", () => {
+    it("does not let an older, longer description block trusted updates", async () => {
+      await db.exec(
+        `update public.tickets set description=repeat('y', 10001) where id='dddddddd-dddd-dddd-dddd-dddddddddddd';`,
+      );
+      await db.exec(
+        `update public.tickets set first_response_breached=true where id='dddddddd-dddd-dddd-dddd-dddddddddddd';`,
+      );
+      await asUser(
+        bystander,
+        `update public.tickets set title='Still editable' where id='dddddddd-dddd-dddd-dddd-dddddddddddd';`,
+      );
+      assert.equal(
+        await scalar(
+          `select count(*) from public.tickets where id='dddddddd-dddd-dddd-dddd-dddddddddddd' and title='Still editable'`,
+        ),
+        1,
+      );
+    });
+
+    it("caps how fast one account can post comments through the API", async () => {
+      const values = Array.from(
+        { length: 30 },
+        (_, i) => `('${ticket}','${org}','${bystander}','Comment ${i}')`,
+      ).join(",");
+      await asUser(
+        bystander,
+        `insert into public.ticket_comments(ticket_id,organization_id,author_id,content) values ${values};`,
+      );
+      await assert.rejects(
+        asUser(
+          bystander,
+          `insert into public.ticket_comments(ticket_id,organization_id,author_id,content) values ('${ticket}','${org}','${bystander}','One too many');`,
+        ),
+        /Too many requests/,
+      );
+    });
+
+    it("lets an organization with assigned tickets be deleted", async () => {
+      const gamma = "ffffffff-ffff-ffff-ffff-ffffffffffff";
+      await db.exec(
+        `insert into public.organizations(id,name,slug,created_by) values ('${gamma}','Gamma','gamma','${owner}');
+         insert into public.organization_members(organization_id,user_id,role) values ('${gamma}','${assignee}','member');
+         insert into public.tickets(organization_id,title,created_by,assigned_to) values ('${gamma}','Assigned','${owner}','${assignee}');`,
+      );
+      await db.exec(`delete from public.organizations where id='${gamma}';`);
+      assert.equal(await scalar(`select count(*) from public.tickets where organization_id='${gamma}'`), 0);
     });
   });
 

@@ -277,7 +277,7 @@ describe("Phase 3 transactional database behavior", () => {
   });
   it("freezes breach sweeps outside business hours and emits each breach once", async () => {
     await db.exec(
-      `update public.tickets set first_response_due_at='2026-11-06T17:00:00Z',resolution_due_at=null where id='${ticket}';`,
+      `update public.tickets set first_responded_at=null,first_response_due_at='2026-11-06T17:00:00Z',resolution_due_at=null where id='${ticket}';`,
     );
     await db.query(
       `select public.process_sla_breaches('2026-11-07T12:00:00Z');`,

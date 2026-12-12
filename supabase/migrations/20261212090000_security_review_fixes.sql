@@ -12,7 +12,8 @@
 --   H3  ticket RBAC, lifecycle transitions and SLA columns checked by a trigger.
 --   M2  ticket activities written only by triggers; composite tenant foreign key.
 --   L1  profiles: only full_name and avatar_url are client-writable.
---   L4  ticket description length limit.
+--   L4  ticket description length limit for client writes.
+--   M4  database-side cap on new comments per author.
 --   L8  comment deletion audit no longer copies comment text.
 --   L9  invitations: only revoked_at is client-writable, invited_by is the caller;
 --       SLA policies cannot be deleted or inserted by clients.
@@ -224,6 +225,14 @@ begin
       * (extract(epoch from (v_policy.business_end_time - v_policy.business_start_time)) / 60)::integer);
   end if;
 
+  -- L4. Checked here rather than as a table constraint so that older, longer
+  -- descriptions never block trusted writers such as the SLA sweep.
+  if new.description is not null
+     and char_length(new.description) > 10000
+     and (tg_op = 'INSERT' or new.description is distinct from old.description) then
+    raise exception 'Ticket description must be 10,000 characters or fewer.' using errcode = '22001';
+  end if;
+
   if tg_op = 'INSERT' then
     v_created := new.created_at;
     new.first_response_breached := false;
@@ -274,6 +283,25 @@ begin
 
     v_reopening := old.status in ('resolved', 'closed') and new.status in ('open', 'in_progress');
 
+    -- The milestones follow the status, whichever client made the change
+    -- (mirrors evaluateStatusTransitionSLA in src/lib/sla/ticket-sla.ts).
+    if old.status = 'open' and new.status = 'in_progress'
+       and old.first_responded_at is null and new.first_responded_at is null then
+      new.first_responded_at := now();
+      new.first_response_breached := old.first_response_breached
+        or (new.first_response_due_at is not null and new.first_responded_at > new.first_response_due_at);
+    end if;
+    if new.status = 'resolved' and old.status <> 'resolved'
+       and old.resolved_at is null and new.resolved_at is null then
+      new.resolved_at := now();
+      new.resolution_breached := old.resolution_breached
+        or (new.resolution_due_at is not null and new.resolved_at > new.resolution_due_at);
+    end if;
+    if v_reopening then
+      new.resolved_at := null;
+      new.resolution_breached := false;
+    end if;
+
     -- Milestones are only recorded by the transition that reaches them.
     if new.first_responded_at is distinct from old.first_responded_at
        and not (old.first_responded_at is null
@@ -296,6 +324,30 @@ begin
        is distinct from (old.first_response_due_at, old.resolution_due_at)
        and (new.priority is not distinct from old.priority or not v_has_policy) then
       raise exception 'SLA deadlines can only change with the ticket priority' using errcode = '42501';
+    end if;
+    if v_has_policy
+       and (old.first_response_due_at is not null or old.resolution_due_at is not null)
+       and (new.first_response_due_at is null or new.resolution_due_at is null) then
+      raise exception 'SLA deadlines cannot be removed' using errcode = '42501';
+    end if;
+
+    -- Breach flags change only through an edit or a status change by someone
+    -- allowed to make it, and are cleared only when the deadline itself moves
+    -- (or the ticket is reopened), so a flag cannot be toggled to replay the
+    -- breach notifications and webhooks.
+    if (new.first_response_breached, new.resolution_breached)
+       is distinct from (old.first_response_breached, old.resolution_breached)
+       and not (v_is_admin or v_is_author or v_is_assignee or new.status is distinct from old.status) then
+      raise exception 'You do not have permission to change SLA results on this ticket.' using errcode = '42501';
+    end if;
+    if old.first_response_breached and not new.first_response_breached
+       and new.first_response_due_at is not distinct from old.first_response_due_at then
+      raise exception 'Invalid first response breach flag' using errcode = '42501';
+    end if;
+    if old.resolution_breached and not new.resolution_breached
+       and not v_reopening
+       and new.resolution_due_at is not distinct from old.resolution_due_at then
+      raise exception 'Invalid resolution breach flag' using errcode = '42501';
     end if;
 
     -- A breach flag may only change to a value its deadline supports.
@@ -367,6 +419,12 @@ as $$
 declare
   v_actor uuid := (select auth.uid());
 begin
+  -- Deleting an organization clears assignees through the membership foreign
+  -- key while its tickets are being removed; there is nothing left to audit.
+  if not exists (select 1 from public.organizations o where o.id = new.organization_id) then
+    return new;
+  end if;
+
   if v_actor is not null
      and not exists (select 1 from public.profiles p where p.id = v_actor) then
     v_actor := null;
@@ -470,14 +528,39 @@ revoke update on public.profiles from authenticated;
 grant update (full_name, avatar_url) on public.profiles to authenticated;
 
 -- -----------------------------------------------------------------------------
--- L4. Bound ticket descriptions (matches the 10,000-character comment limit).
--- -----------------------------------------------------------------------------
-alter table public.tickets
-  add constraint tickets_description_length
-  check (description is null or char_length(description) <= 10000)
-  not valid;
-
--- -----------------------------------------------------------------------------
 -- L9. Every organization keeps exactly the SLA policy seeded at creation.
 -- -----------------------------------------------------------------------------
 revoke insert, delete on public.organization_sla_policies from authenticated;
+
+-- -----------------------------------------------------------------------------
+-- M4. New comments notify people and queue webhooks, so the database applies
+-- the same cap as saveCommentAction to direct API inserts.
+-- -----------------------------------------------------------------------------
+create index if not exists idx_ticket_comments_author_created
+  on public.ticket_comments (author_id, created_at desc);
+
+create or replace function private.enforce_comment_rate()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if current_user <> 'authenticated' then
+    return new;
+  end if;
+  if (select count(*)
+        from public.ticket_comments c
+       where c.author_id = new.author_id
+         and c.created_at > now() - interval '1 minute') >= 30 then
+    raise exception 'Too many requests. Please wait a few minutes and try again.' using errcode = '54000';
+  end if;
+  return new;
+end;
+$$;
+
+revoke all on function private.enforce_comment_rate() from public, anon, authenticated;
+
+drop trigger if exists ticket_comments_enforce_rate on public.ticket_comments;
+create trigger ticket_comments_enforce_rate
+  before insert on public.ticket_comments
+  for each row execute function private.enforce_comment_rate();
