@@ -1,7 +1,7 @@
 import type { EmailOtpType } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
-import { safeRedirectPath } from "@/lib/utils";
+import { safeRedirectPath } from "@/lib/auth/safe-redirect";
 
 /**
  * Auth callback for email confirmation, magic links, password recovery and
