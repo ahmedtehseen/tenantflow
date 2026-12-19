@@ -29,7 +29,9 @@
     "#webhooks/transport": "./src/lib/webhooks/transport.ts",
     "#workspace/screen-state": "./src/lib/workspace/screen-state.ts",
     "#tickets/events": "./src/lib/realtime/ticket-events.ts",
-    "#workspace/saved-data": "./src/lib/workspace/saved-data.ts"
+    "#workspace/saved-data": "./src/lib/workspace/saved-data.ts",
+    "#auth/safe-redirect": "./src/lib/auth/safe-redirect.ts",
+    "#security/rate-limit": "./src/lib/security/rate-limit.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

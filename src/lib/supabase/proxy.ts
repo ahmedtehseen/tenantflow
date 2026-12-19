@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { safeRedirectUrl } from "@/lib/auth/safe-redirect";
 
 /**
  * Refreshes the Supabase auth session on every matched request and forwards
@@ -42,13 +43,10 @@ export async function updateSession(request: NextRequest) {
 
   // Prevent authenticated users from visiting /login or /signup
   if (data?.claims && isAuthRoute) {
-    const rawNext = request.nextUrl.searchParams.get("next");
-    const nextPath =
-      rawNext && rawNext.startsWith("/") && !rawNext.startsWith("//")
-        ? rawNext
-        : "/";
-
-    const redirectUrl = new URL(nextPath, request.url);
+    const redirectUrl = safeRedirectUrl(
+      request.nextUrl.searchParams.get("next"),
+      request.url,
+    );
     return NextResponse.redirect(redirectUrl, {
       headers: response.headers,
     });

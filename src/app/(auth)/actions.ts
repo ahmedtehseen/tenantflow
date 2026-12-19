@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { safeRedirectPath } from "@/lib/utils";
+import { safeRedirectPath } from "@/lib/auth/safe-redirect";
 import { getAppBaseUrl } from "@/lib/invitations/invitation-utils";
 
 export type AuthFormState = {
@@ -93,7 +93,17 @@ export async function signup(
   });
 
   if (error) {
-    return { error: error.message, fields };
+    // Don't echo auth errors such as "User already registered": they reveal
+    // which emails have accounts (security review L2). Password strength
+    // feedback is safe and helps the user fix the form.
+    if (error.code === "weak_password") {
+      return { error: error.message, fields };
+    }
+    console.error("[auth.signup] sign-up failed", { code: error.code ?? null });
+    return {
+      error: "We couldn't create your account. Check your details and try again.",
+      fields,
+    };
   }
 
   // Email confirmation enabled: no session until the link is clicked.

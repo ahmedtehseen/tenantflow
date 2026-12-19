@@ -12,6 +12,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getCurrentUser } from "@/lib/data/tenant";
 import { isInvitationActive } from "@/lib/invitations/invitation-utils";
 import { RoleBadge } from "@/components/ui/role-badge";
+import { SignOutForm } from "@/components/auth/sign-out-form";
 import { AcceptInvitationForm } from "./_components/accept-invitation-form";
 import type { OrgRole } from "@/types/database";
 
@@ -225,32 +226,46 @@ export default async function InvitePage({ params }: InvitePageProps) {
                   </div>
                 ) : (
                   /* Authenticated State */
-                  <div className="space-y-4">
-                    <div className="rounded-lg bg-zinc-100/70 p-3 text-xs dark:bg-zinc-800/50">
-                      <div className="flex items-center justify-between">
-                        <span className="text-zinc-500 dark:text-zinc-400">Signed in as:</span>
-                        <span className="font-semibold text-zinc-900 dark:text-zinc-100">
-                          {currentUser.email}
-                        </span>
+                  (() => {
+                    // Only the invited address can accept (security review H2);
+                    // the database function enforces the same check.
+                    const emailMatches =
+                      currentUser.email?.toLowerCase() === invitation.email.toLowerCase();
+                    return (
+                      <div className="space-y-4">
+                        <div className="rounded-lg bg-zinc-100/70 p-3 text-xs dark:bg-zinc-800/50">
+                          <div className="flex items-center justify-between">
+                            <span className="text-zinc-500 dark:text-zinc-400">Signed in as:</span>
+                            <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+                              {currentUser.email}
+                            </span>
+                          </div>
+                          {!emailMatches && (
+                            <p className="mt-2 text-[11px] text-amber-700 dark:text-amber-300 leading-tight">
+                              This invitation was sent to {invitation.email}. Sign out, then
+                              sign in with that address and open this invitation link again
+                              to accept it.
+                            </p>
+                          )}
+                        </div>
+
+                        {emailMatches && (
+                          <AcceptInvitationForm token={trimmedToken} orgSlug={org.slug} />
+                        )}
+
+                        <SignOutForm>
+                          <div className="text-center pt-2">
+                            <button
+                              type="submit"
+                              className="text-xs text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200 underline"
+                            >
+                              Sign out to use a different account
+                            </button>
+                          </div>
+                        </SignOutForm>
                       </div>
-                      {currentUser.email?.toLowerCase() !== invitation.email.toLowerCase() && (
-                        <p className="mt-2 text-[11px] text-amber-700 dark:text-amber-300 leading-tight">
-                          Note: This invite was sent to {invitation.email}. You will join as {currentUser.email}.
-                        </p>
-                      )}
-                    </div>
-
-                    <AcceptInvitationForm token={trimmedToken} orgSlug={org.slug} />
-
-                    <div className="text-center pt-2">
-                      <Link
-                        href={`/login?next=${encodeURIComponent(`/invite/${trimmedToken}`)}`}
-                        className="text-xs text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200 underline"
-                      >
-                        Sign in as a different user
-                      </Link>
-                    </div>
-                  </div>
+                    );
+                  })()
                 )}
               </div>
             );

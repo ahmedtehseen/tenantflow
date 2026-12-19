@@ -3,6 +3,8 @@
 import { scheduleWebhookDispatch } from "@/lib/webhooks/schedule";
 import { getTenantContext, assertTenantScoping } from "@/lib/data/tenant";
 import { createClient } from "@/lib/supabase/server";
+import { enforceRateLimit } from "@/lib/security/rate-limit-server";
+import { RATE_LIMITS } from "@/lib/security/rate-limit";
 
 export async function saveCommentAction(
   orgSlug: string,
@@ -21,6 +23,12 @@ export async function saveCommentAction(
     content.length > 10000
   ) {
     return { error: "Comments must contain between 1 and 10,000 characters." };
+  }
+  if (!commentId) {
+    // New comments notify people and fire webhooks, so cap how fast one
+    // account can post them (security review M4).
+    const limited = await enforceRateLimit(RATE_LIMITS.createComment, context.user.id);
+    if (limited) return { error: limited };
   }
   const supabase = await createClient();
   const { data: ticket, error: ticketError } = await supabase

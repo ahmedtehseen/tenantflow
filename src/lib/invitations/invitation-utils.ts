@@ -83,6 +83,12 @@ export function isInvitationActive(invitation: {
  *    - Otherwise -> default to https://tenantflow-alpha.vercel.app.
  * 4. Fallback to production default https://tenantflow-alpha.vercel.app
  */
+const LOCAL_DEVELOPMENT_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/i;
+
+export function isLocalDevelopmentHost(host: string): boolean {
+  return LOCAL_DEVELOPMENT_HOST.test(host.trim());
+}
+
 export function getAppBaseUrl(requestHeaders?: Headers): string {
   if (process.env.NEXT_PUBLIC_APP_URL) {
     return process.env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "");
@@ -92,8 +98,10 @@ export function getAppBaseUrl(requestHeaders?: Headers): string {
   }
   if (requestHeaders) {
     const host = requestHeaders.get("x-forwarded-host") ?? requestHeaders.get("host") ?? "";
-    if (host.startsWith("localhost") || host.startsWith("127.0.0.1")) {
-      const proto = requestHeaders.get("x-forwarded-proto") ?? "http";
+    // Compare the exact hostname, so "localhost.evil.example" or
+    // "127.0.0.1.evil.example" can't steer invitation links (security review L10).
+    if (isLocalDevelopmentHost(host)) {
+      const proto = requestHeaders.get("x-forwarded-proto") === "https" ? "https" : "http";
       return `${proto}://${host}`;
     }
   }
