@@ -42,7 +42,8 @@ the new ones.
 
 `.github/workflows/database-migrations.yml` listens for Vercel's
 `vercel.deployment.ready` event. For production deployments it checks out the deployed
-commit, links the project and runs `supabase db push --yes --remote`. It reports a commit status named
+commit and runs `supabase db push` against the session pooler connection string. It
+reports a commit status named
 `Vercel - tenantflow: migrate-database`, which Vercel uses as a Deployment Check: the new
 version only goes live after the migrations succeed. If the migrations fail, the
 current version stays live and nothing is promoted. Pushes run one at a time; if several
@@ -52,12 +53,12 @@ newest one is the one that goes live.
 ### One-time setup
 
 1. Do the first-time history repair above, so the workflow starts from a clean history.
-2. Add three repository secrets (GitHub > Settings > Secrets and variables > Actions):
-   - `SUPABASE_ACCESS_TOKEN`: a personal access token from the Supabase dashboard
-     (Account > Access Tokens), with read access to the project's settings and API keys,
-     which `supabase link` needs.
-   - `SUPABASE_DB_PASSWORD`: the production database password.
-   - `SUPABASE_PROJECT_REF`: the production project's reference ID.
+2. Add one repository secret (GitHub > Settings > Secrets and variables > Actions):
+   - `SUPABASE_DB_URL`: the **Session pooler** connection string from the Supabase
+     dashboard (**Connect** button at the top of the project), with your database
+     password in place of `[YOUR-PASSWORD]`. If the password has characters such as
+     `@`, `#`, `/` or `%`, URL-encode them. GitHub's runners have no IPv6, and the
+     direct connection string needs it; the session pooler works over IPv4.
 3. Merge the workflow to `main` (GitHub only runs `repository_dispatch` workflows from
    the default branch).
 4. Run the workflow once by hand from the Actions tab (**Database migrations > Run
