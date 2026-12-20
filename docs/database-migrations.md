@@ -2,8 +2,10 @@
 
 Schema changes live in `supabase/migrations/` and are applied with the Supabase CLI.
 In production they are applied by the **Database migrations** GitHub Actions workflow,
-which runs after Vercel builds a production deployment and before that deployment is
-assigned to `tenantflow.tehseenahmed.me`.
+which runs on every push to `main`, alongside Vercel's production build. It doesn't wait
+for the build, so migrations can land even if the build fails. What waits is the release:
+Vercel's Deployment Check keeps the new version off `tenantflow.tehseenahmed.me` until the
+migrations have succeeded.
 
 ## Running migrations from the project folder
 
