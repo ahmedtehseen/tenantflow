@@ -60,11 +60,14 @@ newest one is the one that goes live.
    - `SUPABASE_PROJECT_REF`: the production project's reference ID.
 3. Merge the workflow to `main` (GitHub only runs `repository_dispatch` workflows from
    the default branch).
-4. In Vercel, open the project's **Settings > Build and Deployment > Deployment Checks**,
-   choose **Add Checks > GitHub**, and select `Vercel - tenantflow: migrate-database`.
-   Make sure automatic production aliasing is on (Settings > Environments > Production).
-5. Optional: run the workflow once by hand from the Actions tab (**Run workflow**) to
-   confirm the secrets work. With nothing pending it applies nothing.
+4. Run the workflow once by hand from the Actions tab (**Database migrations > Run
+   workflow** on `main`). With nothing pending it applies nothing, and it records the
+   status `Vercel - tenantflow: migrate-database` on the latest commit.
+5. In Vercel, open the project's **Settings > Build and Deployment > Deployment Checks**,
+   choose **Add Checks > GitHub**, and under **Select checks to add** pick
+   `Vercel - tenantflow: migrate-database` (Vercel only lists checks it has seen on a
+   commit, which is why step 4 comes first). Make sure automatic production aliasing is
+   on (Settings > Environments > Production).
 
 ### When a migration fails
 
