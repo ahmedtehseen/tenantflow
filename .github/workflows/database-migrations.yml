@@ -1,0 +1,79 @@
+name: Database migrations
+
+# Applies supabase/migrations to the production database when Vercel has built
+# a production deployment, before that deployment goes live. Add
+# "Vercel - tenantflow: migrate-database" as a Deployment Check in the Vercel
+# project so production waits for this workflow. See docs/database-migrations.md.
+
+on:
+  repository_dispatch:
+    types: [vercel.deployment.ready]
+  workflow_dispatch:
+
+jobs:
+  migrate:
+    if: github.event_name == 'workflow_dispatch' || github.event.client_payload.environment == 'production'
+    runs-on: ubuntu-latest
+    # One push at a time. GitHub keeps at most one run waiting here, so a
+    # waiting run can be replaced by a newer one; the report job below still
+    # gives the replaced deployment a failed status instead of leaving its
+    # check pending (the newer deployment is the one that goes live).
+    concurrency:
+      group: supabase-production-migrations
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+      SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.client_payload.git.sha || github.sha }}
+
+      - name: Check the secrets are set
+        run: |
+          for name in SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_PROJECT_REF; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Repository secret $name is not set"
+              exit 1
+            fi
+          done
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Link the production project
+        run: supabase link --project-ref "$SUPABASE_PROJECT_REF"
+
+      - name: Show migration history before
+        run: supabase migration list --remote
+
+      - name: Apply pending migrations
+        run: supabase db push --yes --remote
+
+      - name: Show migration history after
+        run: supabase migration list --remote
+
+  # Reports the result to Vercel for every production deployment, including
+  # one whose migrate job was cancelled before it started.
+  report:
+    needs: migrate
+    if: always() && github.event_name == 'repository_dispatch' && github.event.client_payload.environment == 'production'
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    steps:
+      # Sets a pending status on the deployed commit now and success or
+      # failure when this job ends; Vercel's Deployment Check reads it.
+      - name: Report status to Vercel
+        uses: vercel/repository-dispatch/actions/status@v1
+        with:
+          name: "Vercel - tenantflow: migrate-database"
+
+      - name: Pass only if the migrations succeeded
+        run: |
+          echo "migrate job result: ${{ needs.migrate.result }}"
+          test "${{ needs.migrate.result }}" = "success"
