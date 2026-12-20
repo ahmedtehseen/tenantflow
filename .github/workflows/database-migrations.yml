@@ -1,18 +1,18 @@
 name: Database migrations
 
-# Applies supabase/migrations to the production database when Vercel has built
-# a production deployment, before that deployment goes live. Add
-# "Vercel - tenantflow: migrate-database" as a Deployment Check in the Vercel
-# project so production waits for this workflow. See docs/database-migrations.md.
+# Applies supabase/migrations to the production database on every push to main.
+# Vercel builds the same commit for production and, with the Deployment Check
+# "Vercel - tenantflow: migrate-database" added, waits for this workflow's
+# status on that commit before the new version goes live.
+# See docs/database-migrations.md.
 
 on:
-  repository_dispatch:
-    types: [vercel.deployment.ready]
+  push:
+    branches: [main]
   workflow_dispatch:
 
 jobs:
   migrate:
-    if: github.event_name == 'workflow_dispatch' || github.event.client_payload.environment == 'production'
     runs-on: ubuntu-latest
     # One push at a time. GitHub keeps at most one run waiting here, so a
     # waiting run can be replaced by a newer one; the report job below still
@@ -29,8 +29,6 @@ jobs:
       SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.client_payload.git.sha || github.sha }}
 
       - name: Check the secret is set
         run: |
@@ -52,33 +50,16 @@ jobs:
       - name: Show migration history after
         run: supabase migration list --db-url "$SUPABASE_DB_URL"
 
-  # Reports the result to Vercel for every production deployment, including
-  # one whose migrate job was cancelled before it started.
+  # Records the result on the commit for Vercel's Deployment Check, including
+  # when the migrate job was replaced in the queue before it started.
   report:
     needs: migrate
-    if: always() && (github.event_name == 'workflow_dispatch' || github.event.client_payload.environment == 'production')
+    if: always()
     runs-on: ubuntu-latest
     permissions:
       statuses: write
     steps:
-      # Sets a pending status on the deployed commit now and success or
-      # failure when this job ends; Vercel's Deployment Check reads it.
-      - name: Report status to Vercel
-        if: github.event_name == 'repository_dispatch'
-        uses: vercel/repository-dispatch/actions/status@v1
-        with:
-          name: "Vercel - tenantflow: migrate-database"
-
-      - name: Pass only if the migrations succeeded
-        run: |
-          echo "migrate job result: ${{ needs.migrate.result }}"
-          test "${{ needs.migrate.result }}" = "success"
-
-      # A manual run records the same status on the commit it ran on, so the
-      # check name exists on a commit and can be selected in Vercel's
-      # Deployment Checks settings.
-      - name: Record the result on the commit (manual runs)
-        if: always() && github.event_name == 'workflow_dispatch'
+      - name: Record the result on the commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -87,4 +68,5 @@ jobs:
           gh api -X POST "repos/${{ github.repository }}/statuses/${{ github.sha }}" \
             -f state="$state" \
             -f context="Vercel - tenantflow: migrate-database" \
-            -f description="Manual run: migrations $state"
+            -f description="Migrations ${{ needs.migrate.result }}"
+          test "$state" = success
