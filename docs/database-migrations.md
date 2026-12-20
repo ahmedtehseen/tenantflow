@@ -43,8 +43,10 @@ the new ones.
 `vercel.deployment.ready` event. For production deployments it checks out the deployed
 commit, links the project and runs `supabase db push --yes --remote`. It reports a commit status named
 `Vercel - tenantflow: migrate-database`, which Vercel uses as a Deployment Check: the new
-version only goes live after the migrations succeed. If the job fails, the current
-version stays live and nothing is promoted.
+version only goes live after the migrations succeed. If the migrations fail, the
+current version stays live and nothing is promoted. Pushes run one at a time; if several
+production deployments queue up, an older waiting one is reported as failed and the
+newest one is the one that goes live.
 
 ### One-time setup
 
