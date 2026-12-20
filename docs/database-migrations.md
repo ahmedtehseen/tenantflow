@@ -29,12 +29,13 @@ run them again and fail.
 Mark each migration that is already in the database as applied, then check again:
 
 ```bash
-npx supabase migration repair --status applied 01 02 03 04 05 20261112220208 20261113174538
+npx supabase migration repair --status applied --remote 01 02 03 04 05 20261112220208 20261113174538
 # add 20261212090000 too if the security review migration was already run by hand
 npx supabase migration list --remote
 ```
 
-Only repair versions you know are in the database. After that, `db push` applies just
+Without `--remote` the CLI targets a local Supabase stack and fails to connect. Only repair
+versions you know are in the database. After that, `db push` applies just
 the new ones.
 
 ## Production: applied automatically before each release
