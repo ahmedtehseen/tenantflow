@@ -2,8 +2,10 @@
 
 Schema changes live in `supabase/migrations/` and are applied with the Supabase CLI.
 In production they are applied by the **Database migrations** GitHub Actions workflow,
-which runs after Vercel builds a production deployment and before that deployment is
-assigned to `tenantflow.tehseenahmed.me`.
+which runs on every push to `main`, alongside Vercel's production build. It doesn't wait
+for the build, so migrations can land even if the build fails. What waits is the release:
+Vercel's Deployment Check keeps the new version off `tenantflow.tehseenahmed.me` until the
+migrations have succeeded.
 
 ## Running migrations from the project folder
 
@@ -47,15 +49,16 @@ the new ones.
 
 ## Production: applied automatically before each release
 
-`.github/workflows/database-migrations.yml` listens for Vercel's
-`vercel.deployment.ready` event. For production deployments it checks out the deployed
-commit and runs `supabase db push` against the session pooler connection string. It
-reports a commit status named
-`Vercel - tenantflow: migrate-database`, which Vercel uses as a Deployment Check: the new
-version only goes live after the migrations succeed. If the migrations fail, the
-current version stays live and nothing is promoted. Pushes run one at a time; if several
-production deployments queue up, an older waiting one is reported as failed and the
-newest one is the one that goes live.
+`.github/workflows/database-migrations.yml` runs on every push to `main`, the same commit
+Vercel builds for production. It runs `supabase db push` against the session pooler
+connection string and records a commit status named `Vercel - tenantflow: migrate-database`,
+which Vercel uses as a Deployment Check: the new version only goes live after the
+migrations succeed. If the migrations fail, the current version stays live and nothing is
+promoted. Pushes run one at a time; if several pushes queue up, an older waiting one is
+reported as failed and the newest one is the one that goes live.
+
+(It first listened for Vercel's `vercel.deployment.ready` event, but Vercel never sent it
+to this repository, so releases were held with no result.)
 
 ### One-time setup
 
@@ -68,8 +71,7 @@ Done for production on 2026-12-20. The steps stay here for a new project or envi
      password in place of `[YOUR-PASSWORD]`. If the password has characters such as
      `@`, `#`, `/` or `%`, URL-encode them. GitHub's runners have no IPv6, and the
      direct connection string needs it; the session pooler works over IPv4.
-3. Merge the workflow to `main` (GitHub only runs `repository_dispatch` workflows from
-   the default branch).
+3. Merge the workflow to `main`.
 4. Run the workflow once by hand from the Actions tab (**Database migrations > Run
    workflow** on `main`). With nothing pending it applies nothing, and it records the
    status `Vercel - tenantflow: migrate-database` on the latest commit.

@@ -35,7 +35,9 @@ Fixed in #9 (merged 2026-12-19). Its migration, `20261212090000_security_review_
 | M3 | Fixed | Security headers in `next.config.ts`. A strict nonce-based CSP is still open. |
 | M4 | Fixed | Upstash rate limits on org creation, invitations, comments and webhook retries; the database also caps comments at 30 per minute per author. |
 | M5 | Fixed in code | `enable_confirmations = true` locally and the invitation policy requires a confirmed email. Email confirmation must also be on in the hosted project's Auth settings. |
-| L1, L2, L4, L8, L9, L10 | Fixed | See #9. |
+| L1, L4, L8, L10 | Fixed | See #9. |
+| L2 | Mostly fixed | Errors go through `userFacingError` and roles are validated, but `updateOrganizationAction` still returns the raw database message (`src/app/org/actions.ts`). |
+| L9 | Mostly fixed | Invitation column grants, `invited_by = auth.uid()` and SLA policy delete are fixed. The `created_by` clause in `organizations_select_member` still lets a removed creator read the organization; it exists so `insert ... returning` works when an organization is created. |
 | L3 | Accepted | Slug uniqueness reveals that a slug is taken; organization creation is now rate-limited. |
 | L5, L6, L7 | Open | Webhook changes (signed timestamp, port limits, encrypted secrets) need a product decision. |
 
