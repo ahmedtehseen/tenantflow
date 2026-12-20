@@ -67,7 +67,8 @@ All six ADRs are fully implemented and verified in the codebase:
   - `02_foundation_hardening.sql` (Public directory, invitations)
   - `03_ticket_activities.sql` (Audit log table, RLS, indexes)
   - `04_realtime_collaboration.sql` (Supabase Realtime publication registration for `tickets` & `ticket_activities`, `replica identity full`)
-- **Remote Execution Status:**
+- **Remote Execution Status (updated 2026-12-20):** every migration through `20261212090000_security_review_fixes.sql` is applied on production and recorded in its migration history. New migrations are applied automatically before each production release; see `docs/database-migrations.md`.
+- **Original status (Phase 2):**
   - All migrations `01` through `04` (`01_initial_schema.sql`, `02_foundation_hardening.sql`, `03_ticket_activities.sql`, `04_realtime_collaboration.sql`) are fully applied to remote Supabase project `tenantflow` (`owkqbuypklkoaiddmnbt`) via Supabase CLI `supabase db push`. Live replication and replica identity full are active in production.
 
 ---
