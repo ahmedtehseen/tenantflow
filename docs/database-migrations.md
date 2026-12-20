@@ -1,0 +1,79 @@
+# Database migrations
+
+Schema changes live in `supabase/migrations/` and are applied with the Supabase CLI.
+In production they are applied by the **Database migrations** GitHub Actions workflow,
+which runs after Vercel builds a production deployment and before that deployment is
+assigned to `tenantflow.tehseenahmed.me`.
+
+## Running migrations from the project folder
+
+You need the project's **reference ID** (the part of the Supabase dashboard URL after
+`/project/`) and its **database password** (Project Settings > Database).
+
+```bash
+npx supabase login                               # opens the browser once
+npx supabase link --project-ref <project-ref>    # asks for the database password
+npx supabase migration list --remote             # Local vs Remote columns
+npx supabase db push --remote                    # applies every migration missing on Remote
+```
+
+`db push` lists the migrations it is about to apply and asks for confirmation.
+
+### First time only: record what is already applied
+
+`db push` decides what to apply from the `supabase_migrations.schema_migrations`
+table. Migrations that were run by hand in the SQL editor are not recorded there, so
+`migration list` shows them with an empty **Remote** column and `db push` would try to
+run them again and fail.
+
+Mark each migration that is already in the database as applied, then check again:
+
+```bash
+npx supabase migration repair --status applied 01 02 03 04 05 20261112220208 20261113174538
+# add 20261212090000 too if the security review migration was already run by hand
+npx supabase migration list --remote
+```
+
+Only repair versions you know are in the database. After that, `db push` applies just
+the new ones.
+
+## Production: applied automatically before each release
+
+`.github/workflows/database-migrations.yml` listens for Vercel's
+`vercel.deployment.ready` event. For production deployments it checks out the deployed
+commit, links the project and runs `supabase db push --yes --remote`. It reports a commit status named
+`Vercel - tenantflow: migrate-database`, which Vercel uses as a Deployment Check: the new
+version only goes live after the migrations succeed. If the job fails, the current
+version stays live and nothing is promoted.
+
+### One-time setup
+
+1. Do the first-time history repair above, so the workflow starts from a clean history.
+2. Add three repository secrets (GitHub > Settings > Secrets and variables > Actions):
+   - `SUPABASE_ACCESS_TOKEN`: a personal access token from the Supabase dashboard
+     (Account > Access Tokens), with read access to the project's settings and API keys,
+     which `supabase link` needs.
+   - `SUPABASE_DB_PASSWORD`: the production database password.
+   - `SUPABASE_PROJECT_REF`: the production project's reference ID.
+3. Merge the workflow to `main` (GitHub only runs `repository_dispatch` workflows from
+   the default branch).
+4. In Vercel, open the project's **Settings > Build and Deployment > Deployment Checks**,
+   choose **Add Checks > GitHub**, and select `Vercel - tenantflow: migrate-database`.
+   Make sure automatic production aliasing is on (Settings > Environments > Production).
+5. Optional: run the workflow once by hand from the Actions tab (**Run workflow**) to
+   confirm the secrets work. With nothing pending it applies nothing.
+
+### When a migration fails
+
+The release is held and the site keeps serving the previous version. Fix the migration
+in a new pull request and merge it; Vercel builds again and the workflow retries. A held
+deployment can also be released from its Vercel page with **Force Promote**, but only
+do that once the database matches what the code expects.
+
+## Writing migrations
+
+- Create a file with `npx supabase migration new <name>`; it gets a timestamped name.
+- Migrations run while the previous version of the site is still live, so keep each one
+  working for both versions: add new columns, functions and policies first, and remove
+  old ones in a later release.
+- Never edit a migration that has already been applied; add a new one.

@@ -1,0 +1,64 @@
+name: Database migrations
+
+# Applies supabase/migrations to the production database when Vercel has built
+# a production deployment, before that deployment goes live. Add
+# "Vercel - tenantflow: migrate-database" as a Deployment Check in the Vercel
+# project so production waits for this job. See docs/database-migrations.md.
+
+on:
+  repository_dispatch:
+    types: [vercel.deployment.ready]
+  workflow_dispatch:
+
+concurrency:
+  group: supabase-production-migrations
+  cancel-in-progress: false
+
+jobs:
+  migrate-database:
+    if: github.event_name == 'workflow_dispatch' || github.event.client_payload.environment == 'production'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: write
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+      SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+    steps:
+      # Sets a pending status on the deployed commit now and success or
+      # failure when the job ends; Vercel's Deployment Check reads it.
+      - name: Report status to Vercel
+        if: github.event_name == 'repository_dispatch'
+        uses: vercel/repository-dispatch/actions/status@v1
+        with:
+          name: "Vercel - tenantflow: migrate-database"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.client_payload.git.sha || github.sha }}
+
+      - name: Check the secrets are set
+        run: |
+          for name in SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_PROJECT_REF; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Repository secret $name is not set"
+              exit 1
+            fi
+          done
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Link the production project
+        run: supabase link --project-ref "$SUPABASE_PROJECT_REF"
+
+      - name: Show migration history before
+        run: supabase migration list --remote
+
+      - name: Apply pending migrations
+        run: supabase db push --yes --remote
+
+      - name: Show migration history after
+        run: supabase migration list --remote
