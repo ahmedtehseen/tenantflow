@@ -61,7 +61,7 @@ jobs:
   # one whose migrate job was cancelled before it started.
   report:
     needs: migrate
-    if: always() && github.event_name == 'repository_dispatch' && github.event.client_payload.environment == 'production'
+    if: always() && (github.event_name == 'workflow_dispatch' || github.event.client_payload.environment == 'production')
     runs-on: ubuntu-latest
     permissions:
       statuses: write
@@ -69,6 +69,7 @@ jobs:
       # Sets a pending status on the deployed commit now and success or
       # failure when this job ends; Vercel's Deployment Check reads it.
       - name: Report status to Vercel
+        if: github.event_name == 'repository_dispatch'
         uses: vercel/repository-dispatch/actions/status@v1
         with:
           name: "Vercel - tenantflow: migrate-database"
@@ -77,3 +78,18 @@ jobs:
         run: |
           echo "migrate job result: ${{ needs.migrate.result }}"
           test "${{ needs.migrate.result }}" = "success"
+
+      # A manual run records the same status on the commit it ran on, so the
+      # check name exists on a commit and can be selected in Vercel's
+      # Deployment Checks settings.
+      - name: Record the result on the commit (manual runs)
+        if: always() && github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          state=failure
+          if [ "${{ needs.migrate.result }}" = "success" ]; then state=success; fi
+          gh api -X POST "repos/${{ github.repository }}/statuses/${{ github.sha }}" \
+            -f state="$state" \
+            -f context="Vercel - tenantflow: migrate-database" \
+            -f description="Manual run: migrations $state"
