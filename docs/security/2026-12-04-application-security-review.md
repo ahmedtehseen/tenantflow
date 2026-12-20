@@ -21,6 +21,26 @@ The main weaknesses come from two patterns:
 
 No finding was rated Critical: none allows an unauthenticated actor to read or change another tenant's tickets.
 
+## Remediation status (updated 2026-12-20)
+
+Fixed in #9 (merged 2026-12-19). Its migration, `20261212090000_security_review_fixes.sql`, was applied to production on 2026-12-20.
+
+| ID | Status | Notes |
+| --- | --- | --- |
+| H1 | Fixed | Client inserts on `organization_members` revoked; public directory closed to anonymous users. |
+| H2 | Fixed | `accept_organization_invitation()` accepts atomically, only for the invited, confirmed email. Token hashing is still open (see below). |
+| H3 | Fixed | Column grants plus the `tickets_enforce_client_write` trigger enforce edit rights, transitions, milestones, deadlines and breach flags. |
+| M1 | Fixed | Shared `safeRedirectPath` / `safeRedirectUrl` used by the proxy, auth callback and actions. |
+| M2 | Fixed | Activities are written only by triggers; composite foreign key added as `NOT VALID` (validate it once the orphan check returns 0). |
+| M3 | Fixed | Security headers in `next.config.ts`. A strict nonce-based CSP is still open. |
+| M4 | Fixed | Upstash rate limits on org creation, invitations, comments and webhook retries; the database also caps comments at 30 per minute per author. |
+| M5 | Fixed in code | `enable_confirmations = true` locally and the invitation policy requires a confirmed email. Email confirmation must also be on in the hosted project's Auth settings. |
+| L1, L2, L4, L8, L9, L10 | Fixed | See #9. |
+| L3 | Accepted | Slug uniqueness reveals that a slug is taken; organization creation is now rate-limited. |
+| L5, L6, L7 | Open | Webhook changes (signed timestamp, port limits, encrypted secrets) need a product decision. |
+
+Still open from the follow-ups in #9: hashing invitation tokens (changes the "Copy link" flow), a strict CSP with nonces, recomputing SLA deadlines in the database on insert, and confirming whether `vercel.json`'s `schedules` key runs the background jobs.
+
 ## Approach and areas examined
 
 - **Authentication and sessions:** `src/proxy.ts`, `src/lib/supabase/*`, `src/app/(auth)/actions.ts`, `src/app/auth/callback/route.ts`, `supabase/config.toml` (local auth settings).

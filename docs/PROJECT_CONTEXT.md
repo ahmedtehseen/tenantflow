@@ -23,7 +23,7 @@ Stored locally in `.env.local` (git-ignored). Template tracked in `.env.example`
 ---
 
 ## 4. Supabase Architecture & Database Design
-Migration applied on remote project: `supabase/migrations/01_init_multi_tenancy.sql`
+Schema lives in `supabase/migrations/`; every migration through `20261212090000_security_review_fixes.sql` is applied on the production project (2026-12-20). See `docs/database-migrations.md`.
 
 ### Tables
 1. **`public.profiles`**: 1:1 with `auth.users`. Automatically populated on signup via `handle_new_user()` trigger on `auth.users`.
@@ -94,7 +94,10 @@ Migration applied on remote project: `supabase/migrations/01_init_multi_tenancy.
 ---
 
 ## 9. Supabase CLI & Migrations Workflow
-The project is initialized with `supabase init` and linked to remote project `owkqbuypklkoaiddmnbt`:
+The project is initialized with `supabase init` and linked to remote project `owkqbuypklkoaiddmnbt`. Full guide: `docs/database-migrations.md`.
 - Create new migration: `npx supabase migration new <name>`
-- Test migration dry-run: `npx supabase db push --dry-run`
-- Push migrations to remote: `npx supabase db push`
+- Compare local and production history: `npx supabase migration list --remote`
+- Preview what would be applied: `npx supabase db push --remote --dry-run`
+- Apply by hand (rarely needed): `npx supabase db push --remote`
+- Production releases apply pending migrations automatically: the **Database migrations** workflow runs before Vercel promotes a production deployment (Deployment Check `Vercel - tenantflow: migrate-database`).
+- Recent CLI versions target a local stack unless `--remote` is given.

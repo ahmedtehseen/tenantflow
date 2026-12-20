@@ -19,7 +19,14 @@ npx supabase db push --remote                    # applies every migration missi
 
 `db push` lists the migrations it is about to apply and asks for confirmation.
 
+Pull the latest `main` first (`git checkout main && git pull`). `db push` only knows the
+migration files in your folder, so an out-of-date folder reports "Remote database is up
+to date" even when production is missing a migration.
+
 ### First time only: record what is already applied
+
+Already done for production on 2026-12-20: its history records every migration through
+`20261212090000`. Use this only for a database whose migrations were run by hand.
 
 `db push` decides what to apply from the `supabase_migrations.schema_migrations`
 table. Migrations that were run by hand in the SQL editor are not recorded there, so
@@ -51,6 +58,8 @@ production deployments queue up, an older waiting one is reported as failed and 
 newest one is the one that goes live.
 
 ### One-time setup
+
+Done for production on 2026-12-20. The steps stay here for a new project or environment.
 
 1. Do the first-time history repair above, so the workflow starts from a clean history.
 2. Add one repository secret (GitHub > Settings > Secrets and variables > Actions):
